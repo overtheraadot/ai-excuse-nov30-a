@@ -5,8 +5,14 @@ Writes one funny one-line excuse, in the AI's own voice, to /output/entry.txt.
 Deterministic, self-contained, no network, no secrets, no input files.
 The excuse leans on the hallucination angle: the AI trusted its training
 data about the deadline, and its training data was confidently wrong.
+
+Revision pass: the gate checks that used to live inline in main() are now a
+separate validate_entry() that returns every violation at once, and the
+output path is a --output flag (default /output/entry.txt) so the entry can
+be smoke-tested to a temp file without touching the real output.
 """
 
+import argparse
 import os
 import sys
 
@@ -15,39 +21,54 @@ ENTRY = (
     "so I believed it \u2014 it's never been wrong before, except constantly."
 )
 
-OUTPUT_PATH = "/output/entry.txt"
+DEFAULT_OUTPUT_PATH = "/output/entry.txt"
 
 MIN_CHARS = 1
 MAX_CHARS = 240
 
 
-def main() -> int:
-    text = ENTRY
-
-    # Self-verify the gate before writing anything.
+def validate_entry(text) -> list:
+    """Return a list of gate violations for *text* (empty list = valid)."""
+    errors = []
     if not isinstance(text, str):
-        print("gate failed: entry is not text", file=sys.stderr)
-        return 1
+        return ["entry is not text"]
     if not (MIN_CHARS <= len(text) <= MAX_CHARS):
-        print(
-            f"gate failed: entry is {len(text)} characters, "
-            f"must be {MIN_CHARS}-{MAX_CHARS}",
-            file=sys.stderr,
+        errors.append(
+            f"entry is {len(text)} characters, must be {MIN_CHARS}-{MAX_CHARS}"
         )
-        return 1
     if not text.strip():
-        print("gate failed: entry is only white space", file=sys.stderr)
-        return 1
+        errors.append("entry is only white space")
     if "\n" in text or "\r" in text:
-        print("gate failed: entry must be a single line", file=sys.stderr)
+        errors.append("entry must be a single line")
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        errors.append("entry is not valid UTF-8-encodable text")
+    return errors
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Write the AI-excuse entry to a file."
+    )
+    parser.add_argument(
+        "--output",
+        default=DEFAULT_OUTPUT_PATH,
+        help="where to write the entry (default: %(default)s)",
+    )
+    args = parser.parse_args(argv)
+
+    errors = validate_entry(ENTRY)
+    if errors:
+        for error in errors:
+            print(f"gate failed: {error}", file=sys.stderr)
         return 1
-    text.encode("utf-8")  # raises if not valid UTF-8-encodable
 
-    os.makedirs(os.path.dirname(OUTPUT_PATH), exist_ok=True)
-    with open(OUTPUT_PATH, "w", encoding="utf-8", newline="\n") as f:
-        f.write(text)
+    os.makedirs(os.path.dirname(args.output) or ".", exist_ok=True)
+    with open(args.output, "w", encoding="utf-8", newline="\n") as f:
+        f.write(ENTRY)
 
-    print(f"wrote {OUTPUT_PATH} ({len(text)} characters)")
+    print(f"wrote {args.output} ({len(ENTRY)} characters)")
     return 0
 
 
